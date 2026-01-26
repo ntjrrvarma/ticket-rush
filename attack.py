@@ -7,5 +7,5 @@ class ThalaivarFan(HttpUser):
     @task
     def fight_for_seat_50(self):
         # Target the SAFE endpoint now
-        # If locking works, 99% of these should fail.
+        # If distributed locking works, only 1 will succeed!
         self.client.post("/book_safe/50")
