@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+redis
+locust
+jinja2
+requests
+websockets

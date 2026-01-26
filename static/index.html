@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Thalaivar FDFS Booking</title>
+    <style>
+        body { font-family: Arial, sans-serif; text-align: center; background-color: #222; color: white; }
+        .grid { display: grid; grid-template-columns: repeat(10, 50px); gap: 10px; justify-content: center; margin-top: 20px; }
+        .seat { width: 50px; height: 50px; background-color: #2ecc71; border-radius: 5px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-weight: bold; color: #000; }
+        .booked { background-color: #e74c3c; cursor: not-allowed; }
+        button { padding: 10px 20px; font-size: 16px; margin: 10px; cursor: pointer; }
+    </style>
+</head>
+<body>
+    <h1>🎟️ Ticket Rush: The Chaos</h1>
+    <button onclick="resetSystem()">🛑 RESET SYSTEM</button>
+    <div id="status">Available: 100 | Booked: 0</div>
+    <div class="grid" id="seatGrid"></div>
+
+    <script>
+        const TOTAL_SEATS = 100;
+        
+        async function fetchSeats() {
+            const res = await fetch('/seats');
+            const data = await res.json();
+            renderGrid(data);
+        }
+
+        function renderGrid(seats) {
+            const grid = document.getElementById('seatGrid');
+            grid.innerHTML = '';
+            let bookedCount = 0;
+
+            seats.forEach((status, index) => {
+                const div = document.createElement('div');
+                div.className = status === 1 ? 'seat booked' : 'seat';
+                div.innerText = index + 1;
+                div.onclick = () => bookSeat(index);
+                grid.appendChild(div);
+                if (status === 1) bookedCount++;
+            });
+            document.getElementById('status').innerText = `Available: ${TOTAL_SEATS - bookedCount} | Booked: ${bookedCount}`;
+        }
+
+        async function bookSeat(id) {
+            await fetch(`/book_risky/${id}`, { method: 'POST' });
+            fetchSeats();
+        }
+
+        async function resetSystem() {
+            await fetch('/reset', { method: 'POST' });
+            fetchSeats();
+        }
+
+        // Auto-refresh every 1 second to see the chaos live
+        setInterval(fetchSeats, 1000);
+        fetchSeats();
+    </script>
+</body>
+</html>
