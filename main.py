@@ -3,6 +3,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 import redis
 import time
+from lock_manager import RedisLock  # Ensure lock_manager.py exists!
 
 app = FastAPI()
 
@@ -10,7 +11,15 @@ app = FastAPI()
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 # Connect to Redis
-r = redis.Redis(host='localhost', port=6379, decode_responses=True)
+# Note: In docker-compose, hostname is 'redis'. In Codespaces/Local, it might be 'localhost'.
+# We use 'localhost' here assuming you run python locally. 
+# If running INSIDE Docker, change to 'redis'.
+try:
+    r = redis.Redis(host='localhost', port=6379, decode_responses=True)
+    r.ping() # Check connection
+except:
+    # Fallback for Docker internal network
+    r = redis.Redis(host='redis', port=6379, decode_responses=True)
 
 # Initialize 100 Seats (0-99)
 TOTAL_SEATS = 100
@@ -32,24 +41,73 @@ def reset_db():
 def get_seats():
     # Fetch status of all 100 seats
     seats = []
+    # Using pipeline for speed
+    pipe = r.pipeline()
     for i in range(TOTAL_SEATS):
-        status = r.get(f"seat:{i}") or "0"
-        seats.append(int(status))
+        pipe.get(f"seat:{i}")
+    results = pipe.execute()
+    
+    # Convert None to "0"
+    seats = [int(res or 0) for res in results]
     return seats
 
+# --- 💀 THE BROKEN ENDPOINT (Race Condition) ---
 @app.post("/book_risky/{seat_id}")
 def book_ticket_risky(seat_id: int):
-    # THE BAD CODE (No Locking)
-    # Simulate Race Condition
-    
     key = f"seat:{seat_id}"
+    
+    # 1. READ (Is it empty?)
     status = r.get(key)
     
     if status == "0":
-        # Latency Window (Where double booking happens)
+        # 2. WAIT (Simulate Network Lag - The Trap)
         time.sleep(0.05) 
         
+        # 3. WRITE (Book it)
         r.set(key, "1")
-        return {"status": "Booked", "seat": seat_id}
+        
+        # 4. RECORD THE CRIME (Count how many times we sold this seat)
+        r.incr(f"sold_count:{seat_id}") 
+        
+        return {"status": "Booked", "seat": seat_id, "method": "RISKY"}
     
     return {"status": "Failed", "msg": "Already Booked"}
+
+# --- 🤠 THE FIXED ENDPOINT (Distributed Lock) ---
+@app.post("/book_safe/{seat_id}")
+def book_ticket_safe(seat_id: int):
+    # 1. Initialize Lock (Unique per seat)
+    lock = RedisLock(r, f"seat_{seat_id}")
+    
+    # 2. Try to Acquire Lock
+    # If locked, return 'Fail' immediately (Fail Fast)
+    if not lock.acquire():
+        return {"status": "Locked", "msg": "Seat is currently being booked by another user."}
+    
+    try:
+        # --- CRITICAL SECTION STARTS ---
+        key = f"seat:{seat_id}"
+        status = r.get(key)
+        
+        if status == "0":
+            # Even if we sleep, no one else can enter this block for this seat
+            time.sleep(0.05) 
+            
+            r.set(key, "1")
+            
+            # Track sales (Should always be 1 now)
+            r.incr(f"sold_count:{seat_id}") 
+            
+            return {"status": "Booked", "seat": seat_id, "method": "SAFE"}
+        else:
+            return {"status": "Failed", "msg": "Already Booked"}
+        # --- CRITICAL SECTION ENDS ---
+        
+    finally:
+        # 3. Always Release Lock
+        lock.release()
+
+@app.get("/get_sold_count/{seat_id}")
+def get_sales(seat_id: int):
+    count = r.get(f"sold_count:{seat_id}") or 0
+    return {"seat": seat_id, "tickets_sold": int(count)}
