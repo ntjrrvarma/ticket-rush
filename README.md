@@ -42,3 +42,62 @@ cd ticket-rush
 
 # Start Redis & API
 ./run.sh
+
+### 3. Run the "Chaos" Test (No Locks)
+* Watch the database get corrupted by race conditions.
+```bash
+# 1. Reset the DB
+curl -X POST http://localhost:8080/reset
+
+# 2. Attack with Locust (Headless)
+locust -f attack.py --headless -u 100 -r 10 -H http://localhost:8080 --run-time 15s
+
+# 3. Check the damage (Should be > 1)
+docker exec $(docker ps -qf "ancestor=redis:alpine") redis-cli get sold_count:50
+
+### 4. Run the "Safe" Test (With Redis Locks)
+*Watch the Distributed Lock serialize requests and protect data.
+
+# 1. Modify attack.py to target /book_safe/50
+# (Or just switch the endpoint in the script)
+
+# 2. Reset the DB
+curl -X POST http://localhost:8080/reset
+
+# 3. Attack Again
+locust -f attack.py --headless -u 100 -r 10 -H http://localhost:8080 --run-time 15s
+
+# 4. Verify Integrity (Should be exactly 1)
+docker exec $(docker ps -qf "ancestor=redis:alpine") redis-cli get sold_count:50
+
+
+### 🧠 The Solution: Redis Distributed Lock (Redlock)
+We implemented a SETNX (Set if Not Exists) locking mechanism to ensure atomicity.
+
+# The Guard Logic
+lock = RedisLock(r, f"seat_{seat_id}")
+
+if not lock.acquire():
+    return "Locked! Try again."
+
+try:
+    # Critical Section: Only ONE user enters here
+    book_ticket()
+finally:
+    lock.release()
+
+##Why not just a Database Transaction?
+*In distributed systems (Microservices), you might not share a single ACID database. Redis Locks allow you to synchronize processes across multiple servers/containers instantly.
+
+📊 Results
+Total Requests Sent: 8,396
+
+Time Duration: 15 Seconds
+
+Tickets Available: 1
+
+Actual Tickets Sold: 1
+
+Conclusion: Distributed Locking is non-negotiable for inventory systems.
+
+Built with ☕ and ⚡ by [ntjrrv]
